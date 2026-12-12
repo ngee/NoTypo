@@ -1,6 +1,7 @@
 pub mod claude;
 
 use tauri::{
+    RunEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WindowEvent,
@@ -101,8 +102,7 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "Quit NoTypo", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
             TrayIconBuilder::new()
-                .icon(tauri::include_image!("icons/tray.png"))
-                .icon_as_template(true) // monochrome, adapts to light/dark menu bar
+                .icon_templated(tauri::include_image!("icons/tray.png")) // monochrome, adapts to light/dark menu bar
                 .tooltip("NoTypo")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -124,6 +124,15 @@ pub fn run() {
                 .build(app)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running NoTypo");
+        .build(tauri::generate_context!())
+        .expect("error while building NoTypo")
+        .run(|app, event| {
+            // Clicking the Dock / Applications icon while the window is hidden brings it back.
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                show_main(app, false);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
