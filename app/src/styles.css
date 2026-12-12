@@ -21,6 +21,7 @@
   }
 }
 * { box-sizing: border-box; }
+html { zoom: 0.8; } /* whole interface at 80% */
 html, body, #root { height: 100%; }
 body { margin: 0; color: var(--fg); background: var(--page); font: 15px/1.5 -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
 html.desktop, html.desktop body { background: transparent; }   /* let the window's vibrancy show through */

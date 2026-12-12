@@ -13,12 +13,12 @@
     "windows": [
       {
         "title": "NoTypo",
-        "width": 1120,
-        "height": 740,
+        "width": 896,
+        "height": 592,
         "resizable": true,
         "fullscreen": false,
-        "minWidth": 760,
-        "minHeight": 520,
+        "minWidth": 608,
+        "minHeight": 416,
         "transparent": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
