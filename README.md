@@ -29,6 +29,14 @@ Your API key stays on the Rust side of the app and is never given to the web vie
 
 Apple Silicon only for now.
 
+## Install (Windows)
+
+1. Build the installer (see *Build from source*) or get `NoTypo_<version>_x64-setup.exe` from a release.
+2. Run it. It is not code-signed, so SmartScreen may warn: choose *More info → Run anyway*.
+3. Store your API key once (next section) and restart the app.
+
+64-bit Windows 10 or 11. NoTypo uses the WebView2 runtime, which Windows 11 already includes.
+
 ## Setup
 
 You need your own Anthropic API key (console.anthropic.com, with some credit; checking a page of text costs a fraction of a cent with the default model).
@@ -41,7 +49,13 @@ You need your own Anthropic API key (console.anthropic.com, with some credit; ch
   - Password: your API key
 
   Then restart NoTypo. (macOS may ask once whether NoTypo may read the item: choose *Always Allow*.)
-- **Any platform**: set the `ANTHROPIC_API_KEY` environment variable and start the app from that environment. On Windows the environment variable is the supported route for now (`setx ANTHROPIC_API_KEY "..."`, then restart).
+- **Windows**: open *Credential Manager* → **Windows Credentials** → *Add a generic credential* and enter
+  - Internet or network address: `notypo.NoTypo`
+  - User name: `notypo`
+  - Password: your API key
+
+  Then quit NoTypo from the tray icon and start it again.
+- **Any platform**: alternatively, set the `ANTHROPIC_API_KEY` environment variable and start the app from that environment.
 
 Never paste your key into chats, issues or commits.
 
@@ -62,8 +76,10 @@ Requirements: Node.js 22+, Rust (via rustup), and on macOS the Xcode command lin
 cd app
 npm install
 npm run tauri -- dev          # run in development
-npm run tauri -- build        # build the app (macOS: --bundles app)
+npm run tauri -- build        # build the app (macOS: --bundles app; Windows: the installer)
 ```
+
+On Windows you need Node.js, [Rust](https://rustup.rs) and the Visual Studio Build Tools with the *Desktop development with C++* workload.
 
 The built app is in `app/src-tauri/target/release/bundle/` (use `--bundles dmg` for the macOS installer). Builds are **not code-signed** by default: on macOS right-click the app and choose *Open* the first time; on Windows choose *More info → Run anyway* in SmartScreen.
 
@@ -90,7 +106,8 @@ The built app is in `app/src-tauri/target/release/bundle/` (use `--bundles dmg` 
 
 ## Known limitations
 
-- Windows build is untested, and the translucent window effect is macOS only.
+- The translucent window effect is macOS only.
+- On Windows the `Ctrl+Shift+T` hotkey is global, so while NoTypo runs, browsers no longer get it (*reopen closed tab*).
 - Not signed or notarized.
 - Results come from an AI model: review every suggestion. It can miss errors or, rarely, over-correct.
 

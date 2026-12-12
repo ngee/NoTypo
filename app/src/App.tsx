@@ -3,7 +3,7 @@ import {
   MAX_CHARS, MODELS, DEFAULT_MODEL, LANG_NAMES, check, translate, improve, applyOne, segments,
   type Lang, type LangChoice, type Issue, type CheckResult, type TranslateResult, type ImproveResult,
 } from "./lib/notypo";
-import { isDesktop, hasKey, clipboardRead, clipboardWrite, onHotkey } from "./lib/platform";
+import { isDesktop, isMac, hasKey, clipboardRead, clipboardWrite, onHotkey } from "./lib/platform";
 
 type Mode = "check" | "translate" | "improve";
 const MODEL_STORE = "notypo.model";
@@ -11,7 +11,6 @@ const AUTO_STORE = "notypo.autoCheckOnHotkey";
 const NOTICE_STORE = "notypo.noticeAccepted";
 const MODE_LABEL: Record<Mode, string> = { check: "Check", translate: "Translate", improve: "Improve" };
 const RUN_LABEL: Record<Mode, string> = { check: "Check text", translate: "Translate", improve: "Improve text" };
-const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 function Segmented<T extends string>(p: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
   return (
@@ -171,7 +170,7 @@ export default function App() {
             <div className="empty">
               <div className="big">{mode === "check" ? "Spelling and grammar" : mode === "translate" ? "Translation" : "Clearer, smoother writing"}</div>
               <p>Paste your text on the left and press <b>{RUN_LABEL[mode]}</b>.</p>
-              {isDesktop && <p className="muted">Shortcut: <kbd>{isMac ? "⌘" : "Ctrl"}⇧T</kbd> from any app pastes your clipboard here.</p>}
+              {isDesktop && <p className="muted">Shortcut: <kbd>{isMac ? "⌘⇧T" : "Ctrl+Shift+T"}</kbd> from any app pastes your clipboard here.</p>}
             </div>
           )}
           {busy && <div className="empty"><div className="spinner" /><p>Working…</p></div>}
@@ -245,7 +244,9 @@ function Settings(p: { hasKey: boolean; model: string; onModel: (m: string) => v
       )}
       {p.hasKey ? <p className="ok">✓ API key found.</p> : (
         <div>
-          <p className="muted">No API key found. Add it once in the Keychain Access app: File → New Password Item, Keychain Item Name <b>NoTypo</b>, Account Name <b>notypo</b>, Password = your API key. Then quit and reopen NoTypo.</p>
+          {isMac
+            ? <p className="muted">No API key found. Add it once in the Keychain Access app: File → New Password Item, Keychain Item Name <b>NoTypo</b>, Account Name <b>notypo</b>, Password = your API key. Then quit and reopen NoTypo.</p>
+            : <p className="muted">No API key found. Add it once in Windows Credential Manager: Windows Credentials → Add a generic credential, Internet or network address <b>notypo.NoTypo</b>, User name <b>notypo</b>, Password = your API key. Then quit NoTypo from the tray icon and reopen it.</p>}
         </div>
       )}
       <p className="muted">Nothing is stored except your model choice. Your text goes only to the Claude API.</p>

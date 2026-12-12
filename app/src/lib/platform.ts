@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 
 export const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+export const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 /** Only whether a key exists is ever exposed to the UI; the key itself stays in Rust. */
 export async function hasKey(): Promise<boolean> {
   return isDesktop ? invoke<boolean>("has_api_key") : false;

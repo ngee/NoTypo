@@ -1,7 +1,6 @@
 pub mod claude;
 
 use tauri::{
-    RunEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WindowEvent,
@@ -73,7 +72,13 @@ pub fn run() {
     let modifier = if cfg!(target_os = "macos") { Modifiers::SUPER } else { Modifiers::CONTROL };
     let hotkey = Shortcut::new(Some(modifier | Modifiers::SHIFT), Code::KeyT);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Starting NoTypo again while it sits in the tray shows the running window instead of
+    // opening a second copy. Must be the first plugin.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app, false)));
+
+    builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -101,8 +106,14 @@ pub fn run() {
             let show = MenuItem::with_id(app, "show", "Show NoTypo", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit NoTypo", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
-            TrayIconBuilder::new()
-                .icon_templated(tauri::include_image!("icons/tray.png")) // monochrome, adapts to light/dark menu bar
+            let tray = TrayIconBuilder::new();
+            // macOS: monochrome, adapts to a light or dark menu bar.
+            #[cfg(target_os = "macos")]
+            let tray = tray.icon_templated(tauri::include_image!("icons/tray.png"));
+            // Windows does not recolor icons, and a black one vanishes on a dark taskbar.
+            #[cfg(not(target_os = "macos"))]
+            let tray = tray.icon(tauri::include_image!("icons/32x32.png"));
+            tray
                 .tooltip("NoTypo")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -129,7 +140,7 @@ pub fn run() {
         .run(|app, event| {
             // Clicking the Dock / Applications icon while the window is hidden brings it back.
             #[cfg(target_os = "macos")]
-            if let RunEvent::Reopen { .. } = event {
+            if let tauri::RunEvent::Reopen { .. } = event {
                 show_main(app, false);
             }
             #[cfg(not(target_os = "macos"))]
