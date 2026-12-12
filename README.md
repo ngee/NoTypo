@@ -97,3 +97,13 @@ The built app is in `app/src-tauri/target/release/bundle/` (use `--bundles dmg` 
 ## Licence
 
 MIT, see `LICENSE`.
+
+---
+
+Enjoy, and may your texts have no typos!
+
+```
+  /\_/\     ✓
+ ( o.o )  abc
+  > ^ <   NoTypo
+```
