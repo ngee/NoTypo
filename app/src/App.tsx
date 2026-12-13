@@ -3,12 +3,14 @@ import {
   MAX_CHARS, MODELS, DEFAULT_MODEL, LANG_NAMES, check, translate, improve, applyOne, segments,
   type Lang, type LangChoice, type Issue, type CheckResult, type TranslateResult, type ImproveResult,
 } from "./lib/notypo";
-import { isDesktop, isMac, hasKey, clipboardRead, clipboardWrite, onHotkey } from "./lib/platform";
+import { isDesktop, isMac, loadServices, clipboardRead, clipboardWrite, onHotkey, type Provider, type Services } from "./lib/platform";
+import Setup, { PROVIDERS } from "./Setup";
 
 type Mode = "check" | "translate" | "improve";
 const MODEL_STORE = "notypo.model";
 const AUTO_STORE = "notypo.autoCheckOnHotkey";
 const NOTICE_STORE = "notypo.noticeAccepted";
+const PROVIDER_STORE = "notypo.provider";
 const MODE_LABEL: Record<Mode, string> = { check: "Check", translate: "Translate", improve: "Improve" };
 const RUN_LABEL: Record<Mode, string> = { check: "Check text", translate: "Translate", improve: "Improve text" };
 
@@ -28,8 +30,9 @@ export default function App() {
   const [lang, setLang] = useState<LangChoice>("auto");
   const [target, setTarget] = useState<Lang>("en");
   const [formal, setFormal] = useState(true);
-  const [keyOk, setKeyOk] = useState(false);
-  const [keyLoaded, setKeyLoaded] = useState(false);
+  const [services, setServices] = useState<Services | null>(null);
+  const [provider, setProvider] = useState<Provider>(() => (localStorage.getItem(PROVIDER_STORE) as Provider | null) ?? "claude");
+  const [setup, setSetup] = useState<{ start?: Provider } | null>(null);
   const [model, setModel] = useState(() => localStorage.getItem(MODEL_STORE) ?? DEFAULT_MODEL);
   const [showSettings, setShowSettings] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,14 +47,36 @@ export default function App() {
   const [trRes, setTrRes] = useState<TranslateResult | null>(null);
   const [impRes, setImpRes] = useState<ImproveResult | null>(null);
 
+  const ready = (s: Services | null, p: Provider) => !!s?.[p];
+  const keyOk = ready(services, provider);
   const over = text.length > MAX_CHARS;
   const empty = text.trim().length === 0;
   const canRun = !busy && !over && !empty && keyOk;
   const hasResult = mode === "check" ? !!checkRes : mode === "translate" ? !!trRes : !!impRes;
 
   useEffect(() => {
-    hasKey().then(setKeyOk).catch((e) => setError(String(e))).finally(() => setKeyLoaded(true));
+    loadServices().then((s) => {
+      setServices(s);
+      const usable = (Object.keys(PROVIDERS) as Provider[]).filter((p) => ready(s, p));
+      // First run: nothing is set up yet, so show the guide. Otherwise use a service that has a key.
+      if (usable.length === 0 && s.blocked.length === 0) { if (isDesktop) setSetup({}); }
+      // Never switch away from a blocked service on its own: the text would go somewhere else.
+      else setProvider((p) => (usable.includes(p) || s.blocked.includes(p) ? p : usable[0] ?? s.blocked[0]));
+    }).catch((e) => setError(String(e)));
   }, []);
+
+  function chooseProvider(next: Provider) {
+    if (!ready(services, next)) { setSetup({ start: next }); return; }
+    setProvider(next); localStorage.setItem(PROVIDER_STORE, next);
+    setCheckRes(null); setTrRes(null); setImpRes(null); setError("");
+  }
+  async function keySaved(next: Provider) {
+    setSetup(null); setError("");
+    try {
+      setServices(await loadServices());
+      setProvider(next); localStorage.setItem(PROVIDER_STORE, next);
+    } catch (e) { setError(String(e)); }
+  }
 
   // Global hotkey: window comes to the front, text is filled from the clipboard and checked straight away.
   useEffect(() => {
@@ -69,9 +94,9 @@ export default function App() {
     if (!canRun) return;
     setBusy(true); setError(""); setCopied(false);
     try {
-      if (mode === "check") setCheckRes(await check(model, text, lang));
-      else if (mode === "translate") setTrRes(await translate(model, text, target, formal, lang));
-      else setImpRes(await improve(model, text, lang));
+      if (mode === "check") setCheckRes(await check(provider, model, text, lang));
+      else if (mode === "translate") setTrRes(await translate(provider, model, text, target, formal, lang));
+      else setImpRes(await improve(provider, model, text, lang));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
@@ -113,7 +138,7 @@ export default function App() {
         <div className="overlay">
           <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="notice-title">
             <h2 id="notice-title">Before you start</h2>
-            <p>NoTypo sends the text you check, translate or improve to the <b>Claude API</b> (Anthropic) to process it. Nothing is stored by NoTypo itself.</p>
+            <p>NoTypo sends the text you check, translate or improve to the <b>AI service you choose</b> (such as Claude or Groq) to process it. Nothing is stored by NoTypo itself.</p>
             <p><b>Don't use it for secrets or confidential text</b> such as passwords, personal data or client documents that must not leave your computer.</p>
             <div className="row"><button className="primary" autoFocus onClick={() => { localStorage.setItem(NOTICE_STORE, "1"); setNoticeOk(true); }}>I understand</button></div>
           </div>
@@ -139,13 +164,22 @@ export default function App() {
           )}
         </div>
 
+        <select aria-label="AI service" title="AI service" value={provider} onChange={(e) => chooseProvider(e.target.value as Provider)}>
+          {(Object.keys(PROVIDERS) as Provider[]).map((p) => <option key={p} value={p}>{PROVIDERS[p]}{services && !ready(services, p) ? " (set up…)" : ""}</option>)}
+        </select>
         <button className="icon" title="Settings" onClick={() => setShowSettings(!showSettings)}>⚙</button>
       </header>
 
-      {showSettings && <Settings hasKey={keyOk} model={model} onModel={saveModel} autoCheck={autoCheck}
+      {noticeOk && setup && <Setup start={setup.start} onDone={keySaved} onClose={() => setSetup(null)} />}
+      {showSettings && <Settings hasKey={keyOk} provider={provider} onSetup={() => setSetup({ start: provider })} model={model} onModel={saveModel} autoCheck={autoCheck}
         onAutoCheck={(v) => { setAutoCheck(v); localStorage.setItem(AUTO_STORE, v ? "1" : "0"); }} onClose={() => setShowSettings(false)} />}
-      {keyLoaded && !keyOk && !showSettings && (
-        <div className="banner">No API key found. <button className="link" onClick={() => setShowSettings(true)}>Show setup</button></div>
+      {services && !keyOk && !showSettings && (
+        <div className="banner">
+          {services.blocked.includes(provider)
+            ? `NoTypo could not read your ${PROVIDERS[provider]} key. Quit and reopen NoTypo, and allow access if asked. `
+            : "No API key found. "}
+          <button className="link" onClick={() => setSetup({})}>Set up</button>
+        </div>
       )}
 
       <main className="panes">
@@ -227,29 +261,28 @@ export default function App() {
   );
 }
 
-function Settings(p: { hasKey: boolean; model: string; onModel: (m: string) => void; autoCheck: boolean; onAutoCheck: (v: boolean) => void; onClose: () => void }) {
+function Settings(p: { hasKey: boolean; provider: Provider; onSetup: () => void; model: string; onModel: (m: string) => void; autoCheck: boolean; onAutoCheck: (v: boolean) => void; onClose: () => void }) {
   return (
     <div className="settings">
-      <label>Model
-        <select value={p.model} onChange={(e) => p.onModel(e.target.value)}>
-          {MODELS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-        </select>
-      </label>
+      {p.provider === "claude" && (
+        <label>Model
+          <select value={p.model} onChange={(e) => p.onModel(e.target.value)}>
+            {MODELS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          </select>
+        </label>
+      )}
       {isDesktop && (
         <label className="check">
           <input type="checkbox" checked={p.autoCheck} onChange={(e) => p.onAutoCheck(e.target.checked)} />
           Run automatically when I use the hotkey
-          <span className="muted">Off by default: your clipboard may hold a password, and running sends it to Claude.</span>
+          <span className="muted">Off by default: your clipboard may hold a password, and running sends it to the AI service.</span>
         </label>
       )}
-      {p.hasKey ? <p className="ok">✓ API key found.</p> : (
-        <div>
-          {isMac
-            ? <p className="muted">No API key found. Add it once in the Keychain Access app: File → New Password Item, Keychain Item Name <b>NoTypo</b>, Account Name <b>notypo</b>, Password = your API key. Then quit and reopen NoTypo.</p>
-            : <p className="muted">No API key found. Add it once in Windows Credential Manager: Windows Credentials → Add a generic credential, Internet or network address <b>notypo.NoTypo</b>, User name <b>notypo</b>, Password = your API key. Then quit NoTypo from the tray icon and reopen it.</p>}
-        </div>
-      )}
-      <p className="muted">Nothing is stored except your model choice. Your text goes only to the Claude API.</p>
+      <p className={p.hasKey ? "ok" : "muted"}>
+        {p.hasKey ? `✓ ${PROVIDERS[p.provider]} is set up. ` : "No API key yet. "}
+        <button className="link" onClick={p.onSetup}>{p.hasKey ? "Replace key" : "Add key"}</button>
+      </p>
+      <p className="muted">NoTypo stores only your choices and your keys (in the system keychain). Your text goes only to the selected AI service.</p>
       <div className="row"><button className="primary" onClick={p.onClose}>Done</button></div>
     </div>
   );

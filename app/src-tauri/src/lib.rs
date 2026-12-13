@@ -7,51 +7,158 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-// The API key lives in the OS keychain (macOS Keychain / Windows Credential Manager).
-const SERVICE: &str = "NoTypo";
+// API keys live in the OS keychain (macOS Keychain / Windows Credential Manager), one entry per service.
 const ACCOUNT: &str = "notypo";
+const CLAUDE: &str = "NoTypo";
+const GROQ: &str = "NoTypo-Groq";
+/// Holds address, model and key together, so a stored key can only go to the address it was entered for.
+const CUSTOM: &str = "NoTypo-Custom";
 
-fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| e.to_string())
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Custom {
+    url: String,
+    model: String,
+    key: String,
 }
 
-/// Looks for the key in the ANTHROPIC_API_KEY environment variable first, then in the OS keychain.
-/// The key stays in Rust: the web view only ever learns whether one exists.
-fn load_key() -> Result<Option<String>, String> {
-    if let Ok(k) = std::env::var("ANTHROPIC_API_KEY") {
-        if !k.trim().is_empty() {
-            return Ok(Some(k.trim().to_string()));
-        }
-    }
-    match entry()?.get_password() {
+fn entry(service: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(service, ACCOUNT).map_err(|e| e.to_string())
+}
+
+fn stored(service: &str) -> Result<Option<String>, String> {
+    match entry(service)?.get_password() {
         Ok(k) if !k.trim().is_empty() => Ok(Some(k.trim().to_string())),
         Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
 }
 
-fn key() -> Result<String, String> {
-    load_key()?.ok_or_else(|| "No API key found.".to_string())
+/// Looks in the environment variable first, then in the OS keychain.
+fn load_key(env: &str, service: &str) -> Result<Option<String>, String> {
+    match std::env::var(env) {
+        Ok(k) if !k.trim().is_empty() => Ok(Some(k.trim().to_string())),
+        _ => stored(service),
+    }
+}
+
+fn load_custom() -> Result<Option<Custom>, String> {
+    Ok(stored(CUSTOM)?.and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+fn backend(provider: &str, model: String) -> Result<claude::Backend, String> {
+    let missing = || "No API key found. Open Settings to add one.".to_string();
+    match provider {
+        "claude" => Ok(claude::Backend::Claude { key: load_key("ANTHROPIC_API_KEY", CLAUDE)?.ok_or_else(missing)?, model }),
+        "groq" => Ok(claude::Backend::OpenAi {
+            key: load_key("GROQ_API_KEY", GROQ)?.ok_or_else(missing)?,
+            url: claude::GROQ_URL.into(),
+            model: claude::GROQ_MODEL.into(),
+            groq: true,
+        }),
+        "custom" => {
+            let c = load_custom()?.ok_or_else(missing)?;
+            Ok(claude::Backend::OpenAi { key: c.key, url: c.url, model: c.model, groq: false })
+        }
+        _ => Err("Unknown AI service.".into()),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Services {
+    claude: bool,
+    groq: bool,
+    /// Address and model only: the key itself is never returned to the web view.
+    custom: Option<(String, String)>,
+    /// Services whose keychain entry could not be read, for example because access was denied.
+    blocked: Vec<&'static str>,
+}
+
+/// One unreadable entry must not hide the services that do work.
+fn probe<T>(name: &'static str, read: Result<Option<T>, String>, blocked: &mut Vec<&'static str>) -> Option<T> {
+    read.unwrap_or_else(|_| {
+        blocked.push(name);
+        None
+    })
 }
 
 #[tauri::command]
-fn has_api_key() -> Result<bool, String> {
-    Ok(load_key()?.is_some())
+fn services() -> Services {
+    let mut blocked = Vec::new();
+    let claude = probe("claude", load_key("ANTHROPIC_API_KEY", CLAUDE), &mut blocked).is_some();
+    let groq = probe("groq", load_key("GROQ_API_KEY", GROQ), &mut blocked).is_some();
+    let custom = probe("custom", load_custom(), &mut blocked).map(|c| (c.url, c.model));
+    Services { claude, groq, custom, blocked }
+}
+
+/// Encrypted addresses only, except for a server on this computer.
+fn safe_url(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| match u.scheme() {
+        "https" => u.host_str().is_some(),
+        "http" => matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")),
+        _ => false,
+    })
 }
 
 #[tauri::command]
-async fn check(model: String, text: String, lang: String) -> Result<claude::CheckResult, String> {
-    claude::check(&key()?, &model, &text, &lang, None).await
+fn save_key(provider: String, key: String, url: String, model: String) -> Result<(), String> {
+    let key = key.trim();
+    let (service, secret) = match provider.as_str() {
+        "claude" if key.starts_with("sk-ant-") => (CLAUDE, key.to_string()),
+        "claude" => return Err("That is not a Claude key: it should start with sk-ant-".into()),
+        "groq" if key.starts_with("gsk_") => (GROQ, key.to_string()),
+        "groq" => return Err("That is not a Groq key: it should start with gsk_".into()),
+        "custom" => {
+            let (url, model) = (url.trim(), model.trim());
+            if !safe_url(url) {
+                return Err("The address must start with https:// (http:// only for localhost).".into());
+            }
+            if model.is_empty() {
+                return Err("Enter a model name.".into());
+            }
+            let c = Custom { url: url.into(), model: model.into(), key: key.into() };
+            (CUSTOM, serde_json::to_string(&c).map_err(|e| e.to_string())?)
+        }
+        _ => return Err("Unknown AI service.".into()),
+    };
+    entry(service)?.set_password(&secret).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn translate(model: String, text: String, target: String, formal: bool, lang: String) -> Result<claude::TranslateResult, String> {
-    claude::translate(&key()?, &model, &text, &target, formal, &lang).await
+async fn check(provider: String, model: String, text: String, lang: String) -> Result<claude::CheckResult, String> {
+    claude::check(&backend(&provider, model)?, &text, &lang, None).await
 }
 
 #[tauri::command]
-async fn improve(model: String, text: String, lang: String) -> Result<claude::ImproveResult, String> {
-    claude::improve(&key()?, &model, &text, &lang).await
+async fn translate(provider: String, model: String, text: String, target: String, formal: bool, lang: String) -> Result<claude::TranslateResult, String> {
+    claude::translate(&backend(&provider, model)?, &text, &target, formal, &lang).await
+}
+
+#[tauri::command]
+async fn improve(provider: String, model: String, text: String, lang: String) -> Result<claude::ImproveResult, String> {
+    claude::improve(&backend(&provider, model)?, &text, &lang).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{probe, safe_url};
+
+    #[test]
+    fn a_denied_entry_is_reported_and_the_others_still_load() {
+        let mut blocked = Vec::new();
+        assert_eq!(probe::<u8>("claude", Err("denied".into()), &mut blocked), None);
+        assert_eq!(probe("groq", Ok(Some(1)), &mut blocked), Some(1));
+        assert_eq!(probe::<u8>("custom", Ok(None), &mut blocked), None);
+        assert_eq!(blocked, ["claude"]);
+    }
+
+    #[test]
+    fn only_encrypted_or_local_addresses() {
+        assert!(safe_url("https://api.example.com/v1"));
+        assert!(safe_url("http://localhost:11434/v1"));
+        assert!(!safe_url("http://api.example.com/v1"));
+        assert!(!safe_url("http://localhost.example.com/v1"));
+        assert!(!safe_url("api.example.com"));
+    }
 }
 
 fn show_main(app: &AppHandle, from_hotkey: bool) {
@@ -89,7 +196,7 @@ pub fn run() {
                 })
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![has_api_key, check, translate, improve])
+        .invoke_handler(tauri::generate_handler![services, save_key, check, translate, improve])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the menu bar / tray.
             if let WindowEvent::CloseRequested { api, .. } = event {

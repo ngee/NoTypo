@@ -1,10 +1,17 @@
-//! Quality test for the real Check code path:  ANTHROPIC_API_KEY=... cargo run --example typos [model]
+//! Quality test for the real Check code path:
+//!   ANTHROPIC_API_KEY=... cargo run --example typos [model]
+//!   GROQ_API_KEY=...      cargo run --example typos groq
 use notypo_lib::claude;
 
 #[tokio::main]
 async fn main() {
-    let key = std::env::var("ANTHROPIC_API_KEY").expect("set ANTHROPIC_API_KEY");
     let model = std::env::args().nth(1).unwrap_or("claude-haiku-5-5".into());
+    let env = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let backend = if model == "groq" {
+        claude::Backend::OpenAi { key: env("GROQ_API_KEY"), url: claude::GROQ_URL.into(), model: claude::GROQ_MODEL.into(), groq: true }
+    } else {
+        claude::Backend::Claude { key: env("ANTHROPIC_API_KEY"), model: model.clone() }
+    };
     let cases: [(&str, &str); 16] = [
         ("Der dumme Hunt bellt laut.", "Der dumme Hund bellt laut."),
         ("Mein Hunt ist sehr lieb und spielt gern im Garten.", "Mein Hund ist sehr lieb und spielt gern im Garten."),
@@ -25,7 +32,10 @@ async fn main() {
     ];
     let mut pass = 0;
     for (input, expected) in cases {
-        let r = claude::check(&key, &model, input, "auto", None).await.expect("request failed");
+        if model == "groq" {
+            std::thread::sleep(std::time::Duration::from_secs(9)); // stay under the free per-minute limit
+        }
+        let r = claude::check(&backend, input, "auto", None).await.expect("request failed");
         let mut out = input.to_string();
         for i in &r.issues {
             if let Some(pos) = out.find(&i.original) {

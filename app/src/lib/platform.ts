@@ -5,10 +5,14 @@ import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 
 export const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 export const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-/** Only whether a key exists is ever exposed to the UI; the key itself stays in Rust. */
-export async function hasKey(): Promise<boolean> {
-  return isDesktop ? invoke<boolean>("has_api_key") : false;
+export type Provider = "claude" | "groq" | "custom";
+export type Services = { claude: boolean; groq: boolean; custom: [url: string, model: string] | null; blocked: Provider[] };
+/** Which services have a key. A stored key is never returned to the UI; it stays in Rust. */
+export async function loadServices(): Promise<Services> {
+  return isDesktop ? invoke<Services>("services") : { claude: false, groq: false, custom: null, blocked: [] };
 }
+export const saveKey = (provider: Provider, key: string, url = "", model = "") =>
+  invoke<void>("save_key", { provider, key, url, model });
 
 export const clipboardRead = (): Promise<string> =>
   isDesktop ? readText() : navigator.clipboard.readText();
