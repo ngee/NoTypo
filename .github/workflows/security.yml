@@ -14,9 +14,9 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
 
@@ -29,3 +29,25 @@ jobs:
         run: |
           cargo install cargo-audit --locked
           cargo audit
+
+  test:
+    # The app is built on a Mac, so it is tested on one. Not repeated by the weekly audit.
+    if: github.event_name != 'schedule'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+
+      - name: build the web part
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+
+      - name: tests
+        working-directory: app/src-tauri
+        run: cargo test --locked
