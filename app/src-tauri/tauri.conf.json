@@ -38,6 +38,9 @@
   },
   "bundle": {
     "active": true,
+    "macOS": {
+      "minimumSystemVersion": "15.0"
+    },
     "targets": [
       "app",
       "dmg",

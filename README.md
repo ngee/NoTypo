@@ -34,6 +34,10 @@ NoTypo has no server and stores nothing: no history, no logs, no analytics. When
 
 You type an API key into the setup window once. It is saved in the system keychain, stays on the Rust side of the app and is never given back to the web view; the web view is not allowed to connect to the internet at all.
 
+## Requirements
+
+- macOS 15 (Sequoia) or newer. Older versions of macOS are not supported.
+
 ## Install (macOS)
 
 1. Build the installer (see *Build from source*) or get the `.dmg` from a release.
