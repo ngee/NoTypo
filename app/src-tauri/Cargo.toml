@@ -1,6 +1,6 @@
 [package]
 name = "notypo"
-version = "0.1.0"
+version = "0.1.1"
 description = "Spell check, translate and improve text in German, English and French"
 authors = []
 license = "MIT"
